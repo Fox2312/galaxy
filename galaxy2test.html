@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Realistic Universe | Three.js</title>
+    <style>
+        body { margin: 0; background-color: #000; overflow: hidden; }
+        canvas { display: block; outline: none; }
+        #info {
+            position: absolute;
+            top: 10px;
+            width: 100%;
+            text-align: center;
+            color: rgba(255, 255, 255, 0.5);
+            font-family: sans-serif;
+            pointer-events: none;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            font-size: 12px;
+        }
+    </style>
+    <!-- Three.js CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- OrbitControls CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+    <div id="info">Drag to rotate • Scroll to zoom</div>
+    
+    <script>
+        // --- 1. SCENE INITIALIZATION ---
+        const scene = new THREE.Scene();
+        
+        // Add light fog for depth effect
+        scene.fog = new THREE.FogExp2(0x000000, 0.0003);
+        
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 15, 35); 
+        camera.lookAt(0, 0, 0);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); 
+        document.body.appendChild(renderer.domElement);
+
+        // Orbit Controls
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true; 
+        controls.dampingFactor = 0.05;
+        controls.autoRotate = true;     
+        controls.autoRotateSpeed = 0.5;
+
+        // --- 2. GALAXY PARAMETERS ---
+        const parameters = {
+            count: 60000,           // Total number of stars
+            size: 0.015,            // Size of each star
+            radius: 40,             // Maximum radius
+            branches: 3,            // Number of spiral arms
+            spin: 1,                // Spiral twist intensity
+            randomness: 0.2,        // Chaos factor
+            randomnessPower: 3,     // Density concentration towards the center of arms
+            insideColor: '#ff6030', // Core color (hot orange)
+            outsideColor: '#1b3984' // Edge color (cold blue)
+        };
+
+        let geometry = null;
+        let material = null;
+        let points = null;
+
+        // --- 3. GALAXY GENERATION ---
+        const generateGalaxy = () => {
+            if (points !== null) {
+                geometry.dispose();
+                material.dispose();
+                scene.remove(points);
+            }
+
+            geometry = new THREE.BufferGeometry();
+            const positions = new Float32Array(parameters.count * 3);
+            const colors = new Float32Array(parameters.count * 3);
+
+            const colorInside = new THREE.Color(parameters.insideColor);
+            const colorOutside = new THREE.Color(parameters.outsideColor);
+
+            for (let i = 0; i < parameters.count; i++) {
+                const i3 = i * 3;
+
+                // Star position logic
+                const radius = Math.random() * parameters.radius;
+                const spinAngle = radius * parameters.spin;
+                const branchAngle = (i % parameters.branches) / parameters.branches * Math.PI * 2;
+
+                const randomX = Math.pow(Math.random(), parameters.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * parameters.randomness * radius;
+                const randomY = Math.pow(Math.random(), parameters.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * parameters.randomness * radius;
+                const randomZ = Math.pow(Math.random(), parameters.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * parameters.randomness * radius;
+
+                positions[i3 + 0] = Math.cos(branchAngle + spinAngle) * radius + randomX;
+                positions[i3 + 1] = randomY; 
+                positions[i3 + 2] = Math.sin(branchAngle + spinAngle) * radius + randomZ;
+
+                // Color interpolation based on radius
+                const mixedColor = colorInside.clone();
+                mixedColor.lerp(colorOutside, radius / parameters.radius);
+                
+                colors[i3 + 0] = mixedColor.r;
+                colors[i3 + 1] = mixedColor.g;
+                colors[i3 + 2] = mixedColor.b;
+            }
+
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+            // Material settings for glow effect
+            material = new THREE.PointsMaterial({
+                size: parameters.size,
+                sizeAttenuation: true, 
+                depthWrite: false,     
+                blending: THREE.AdditiveBlending, 
+                vertexColors: true     
+            });
+
+            points = new THREE.Points(geometry, material);
+            scene.add(points);
+        };
+
+        generateGalaxy();
+
+        // --- BLACK HOLE: EVENT HORIZON, ACCRETION DISK & PHOTON RING ---
+        const blackHole = new THREE.Group();
+        blackHole.position.set(17, 3.8, -6); // Beside the bright galactic core
+        scene.add(blackHole);
+
+        const horizonRadius = 1.65;
+        const diskOuterRadius = 5.7;
+        const horizon = new THREE.Mesh(
+            new THREE.SphereGeometry(horizonRadius, 64, 40),
+            new THREE.MeshBasicMaterial({ color: 0x000000 })
+        );
+        blackHole.add(horizon);
+
+        // The disk has its own 3D orientation, independent of the camera.
+        const diskMaterial = new THREE.ShaderMaterial({
+            uniforms: { uTime: { value: 0 }, uView: { value: new THREE.Vector3(0, 0, 1) } },
+            vertexShader: `
+                varying vec2 vDisk;
+                void main() {
+                    vDisk = position.xy;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                uniform float uTime;
+                uniform vec3 uView;
+                varying vec2 vDisk;
+                const float INNER = 2.0;
+                const float OUTER = 5.7;
+                void main() {
+                    float r = length(vDisk);
+                    float a = atan(vDisk.y, vDisk.x);
+                    float f = clamp((r - INNER) / (OUTER - INNER), 0.0, 1.0);
+                    float spin = uTime * (0.50 + 0.34 / max(r, 1.0));
+                    float p = a - spin;
+                    float spiral = sin(r * 13.5 + 2.3 * sin(p * 3.0 - r * 2.1));
+                    float filaments = sin(r * 34.0 - 4.0 * p + 1.8 * sin(p * 9.0 + r * 3.0));
+                    float turbulence = 0.55 + 0.25 * spiral + 0.20 * filaments;
+                    // Brightness asymmetry evokes relativistic Doppler beaming.
+                    vec2 tangent = vec2(-sin(a), cos(a));
+                    float beaming = pow(clamp(1.0 + 0.40 * dot(normalize(uView).xy, tangent), 0.5, 1.5), 2.3);
+                    float falloff = exp(-2.2 * f);
+                    float edge = smoothstep(INNER, INNER + 0.20, r) * (1.0 - smoothstep(OUTER - 1.15, OUTER, r));
+                    vec3 hot = vec3(1.0, 0.93, 0.66);
+                    vec3 warm = vec3(1.0, 0.26, 0.035);
+                    vec3 cool = vec3(0.65, 0.055, 0.004);
+                    vec3 color = mix(mix(hot, warm, smoothstep(0.0, 0.52, f)), cool, smoothstep(0.45, 1.0, f));
+                    float intensity = edge * falloff * (0.48 + 0.75 * turbulence) * beaming;
+                    gl_FragColor = vec4(color, clamp(intensity, 0.0, 1.0));
+                }
+            `,
+            side: THREE.DoubleSide,
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending
+        });
+        const disk = new THREE.Mesh(
+            new THREE.RingGeometry(2.0, diskOuterRadius, 160, 12), diskMaterial
+        );
+        disk.rotation.set(-Math.PI / 2 + 0.22, 0.15, -0.12);
+        blackHole.add(disk);
+
+        // A camera-facing photon ring and curved disk images approximate
+        // gravitational lensing visually, without a costly ray-tracing pass.
+        const lensMaterial = new THREE.ShaderMaterial({
+            uniforms: { uInclination: { value: 0.4 }, uTime: { value: 0 } },
+            vertexShader: `
+                varying vec2 vLens;
+                void main() {
+                    vLens = position.xy;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                varying vec2 vLens;
+                uniform float uInclination;
+                uniform float uTime;
+                float band(float x, float center, float width) {
+                    return exp(-pow((x - center) / width, 2.0));
+                }
+                void main() {
+                    vec2 p = vLens;
+                    float r = length(p);
+                    float a = atan(p.y, p.x);
+                    float mask = smoothstep(1.65, 1.73, r);
+                    float flicker = 0.88 + 0.12 * sin(a * 3.0 - uTime * 0.7);
+                    float ring = 0.95 * band(r, 1.82, 0.055) + 0.36 * band(r, 1.93, 0.16);
+                    float halo = 0.095 * band(r, 2.04, 0.52) + 0.06 * band(r, 2.38, 0.87);
+                    float edgeOn = 1.0 - smoothstep(0.20, 0.90, uInclination);
+                    float upper = length(vec2(p.x / 3.55, (p.y - 0.10) / 2.35));
+                    float lower = length(vec2(p.x / 3.15, (p.y + 0.03) / 2.12));
+                    float upperArc = smoothstep(0.03, 0.85, p.y) * (0.60 * band(upper, 1.0, 0.045) + 0.30 * band(upper, 1.0, 0.12));
+                    float lowerArc = smoothstep(0.03, 0.70, -p.y) * (0.32 * band(lower, 1.0, 0.04) + 0.18 * band(lower, 1.0, 0.10));
+                    float brightSide = 0.82 + 0.18 * cos(a - 0.8);
+                    vec3 color = vec3(1.0, 0.83, 0.43) * ring
+                               + vec3(1.0, 0.25, 0.035) * halo
+                               + vec3(1.0, 0.50, 0.10) * (upperArc + lowerArc) * edgeOn;
+                    float strength = max(max(color.r, color.g), color.b);
+                    gl_FragColor = vec4(color / max(strength, 0.0001), clamp(strength * mask * flicker * brightSide, 0.0, 1.0));
+                }
+            `,
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide
+        });
+        const lens = new THREE.Mesh(new THREE.PlaneGeometry(13, 13), lensMaterial);
+        blackHole.add(lens);
+
+        // Reuse temporary vectors to avoid allocations on every frame.
+        const bhView = new THREE.Vector3();
+        const bhNormal = new THREE.Vector3();
+        const bhRight = new THREE.Vector3();
+        const bhUp = new THREE.Vector3();
+        const bhMajor = new THREE.Vector3();
+        const bhInverse = new THREE.Quaternion();
+        const updateBlackHole = (time) => {
+            bhView.copy(camera.position).sub(blackHole.position).normalize();
+            bhNormal.set(0, 0, 1).applyQuaternion(disk.quaternion);
+            bhRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+            bhUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+            bhMajor.crossVectors(bhNormal, bhView);
+            lens.quaternion.copy(camera.quaternion);
+            if (bhMajor.lengthSq() > 0.00001) {
+                lens.rotateZ(Math.atan2(bhMajor.dot(bhUp), bhMajor.dot(bhRight)));
+            }
+            bhInverse.copy(disk.quaternion).invert();
+            diskMaterial.uniforms.uView.value.copy(bhView).applyQuaternion(bhInverse);
+            diskMaterial.uniforms.uTime.value = time;
+            lensMaterial.uniforms.uTime.value = time;
+            lensMaterial.uniforms.uInclination.value = Math.abs(bhNormal.dot(bhView));
+        };
+
+        // --- 4. BACKGROUND STARS ---
+        const createBackgroundStars = () => {
+            const starsGeometry = new THREE.BufferGeometry();
+            const starsCount = 5000;
+            const posArray = new Float32Array(starsCount * 3);
+
+            for(let i = 0; i < starsCount * 3; i++) {
+                posArray[i] = (Math.random() - 0.5) * 200; 
+            }
+            starsGeometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+            
+            const starsMaterial = new THREE.PointsMaterial({
+                size: 0.05,
+                color: 0xffffff,
+                transparent: true,
+                opacity: 0.8,
+                sizeAttenuation: true
+            });
+
+            const starMesh = new THREE.Points(starsGeometry, starsMaterial);
+            scene.add(starMesh);
+        };
+
+        createBackgroundStars();
+
+        // --- 5. ANIMATION & RESIZE ---
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        const clock = new THREE.Clock();
+
+        const tick = () => {
+            const elapsedTime = clock.getElapsedTime();
+            
+            // Subtle rotation of the galaxy itself
+            if(points) {
+                points.rotation.y = elapsedTime * 0.05;
+            }
+            
+            controls.update();
+            updateBlackHole(elapsedTime);
+            renderer.render(scene, camera);
+            window.requestAnimationFrame(tick);
+        };
+
+        tick();
+    </script>
+</body>
+</html>
